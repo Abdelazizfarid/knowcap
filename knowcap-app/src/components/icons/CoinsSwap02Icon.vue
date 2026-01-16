@@ -1,0 +1,128 @@
+<template>
+  <div
+    :class="containerClasses"
+    :style="containerStyles"
+    @mouseenter="handleMouseEnter"
+    @mouseleave="handleMouseLeave"
+  >
+    <svg 
+      :width="computedSize" 
+      :height="computedSize" 
+      viewBox="0 0 24 24" 
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <path 
+        fill="none" 
+        :stroke="currentIconColor" 
+        stroke-width="2" 
+        stroke-linecap="round" 
+        stroke-linejoin="round" 
+        d="M6 6L8 4M8 4L6 2M8 4H6C3.79086 4 2 5.79086 2 8M18 18L16 20M16 20L18 22M16 20H18C20.2091 20 22 18.2091 22 16M10.189 6.5C10.8551 3.91216 13.2042 2 16 2C19.3137 2 22 4.68629 22 8C22 10.7957 20.0879 13.1449 17.5001 13.811M14 16C14 19.3137 11.3137 22 8 22C4.68629 22 2 19.3137 2 16C2 12.6863 4.68629 10 8 10C11.3137 10 14 12.6863 14 16Z" 
+      />
+    </svg>
+  </div>
+</template>
+
+<script setup>
+import { computed, ref } from 'vue'
+
+const props = defineProps({
+  size: {
+    type: [String, Number],
+    default: 24
+  },
+  color: {
+    type: String,
+    default: 'currentColor'
+  },
+  bgColor: {
+    type: String,
+    default: 'transparent'
+  },
+  hoverColor: {
+    type: String,
+    default: 'transparent'
+  },
+  hoverIconColor: {
+    type: String,
+    default: null
+  },
+  rounded: {
+    type: Boolean,
+    default: false
+  },
+  padding: {
+    type: [String, Number],
+    default: 0
+  }
+})
+
+const isHovered = ref(false)
+
+const computedSize = computed(() => {
+  if (typeof props.size === 'string' && props.size.includes('px')) {
+    return props.size.replace('px', '')
+  }
+  return props.size
+})
+
+const computedPadding = computed(() => {
+  if (typeof props.padding === 'string' && props.padding.includes('px')) {
+    return props.padding.replace('px', '')
+  }
+  return props.padding
+})
+
+const currentIconColor = computed(() => {
+  if (isHovered.value && props.hoverIconColor) {
+    return props.hoverIconColor
+  }
+  return props.color
+})
+
+const containerClasses = computed(() => {
+  return {
+    'icon-container': true,
+    'icon-rounded': props.rounded
+  }
+})
+
+const containerStyles = computed(() => {
+  const currentBgColor = isHovered.value ? props.hoverColor : props.bgColor
+  const totalSize = parseInt(computedSize.value) + (parseInt(computedPadding.value) * 2)
+  
+  return {
+    backgroundColor: currentBgColor,
+    width: `${totalSize}px`,
+    height: `${totalSize}px`,
+    padding: `${computedPadding.value}px`,
+    transition: 'background-color 0.2s ease, color 0.2s ease'
+  }
+})
+
+const handleMouseEnter = () => {
+  isHovered.value = true
+}
+
+const handleMouseLeave = () => {
+  isHovered.value = false
+}
+</script>
+
+<style scoped>
+.icon-container {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  box-sizing: border-box;
+}
+
+.icon-rounded {
+  border-radius: 50%;
+}
+
+svg {
+  display: block;
+}
+</style>

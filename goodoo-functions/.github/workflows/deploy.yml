@@ -1,0 +1,62 @@
+name: Deploy Firebase Functions
+
+on:
+  push:
+    branches:
+      - production
+      - staging
+
+jobs:
+  deploy_staging:
+    if: github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: ./functions
+
+      - name: Build
+        run: npm run build
+        working-directory: ./functions
+
+      - name: Deploy to Staging
+        uses: w9jds/firebase-action@master
+        with:
+          args: deploy --only functions --project staging --force
+        env:
+          GCP_SA_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_GOODOAI_STAGING }}
+
+  deploy_production:
+    if: github.ref == 'refs/heads/production'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: ./functions
+
+      - name: Build
+        run: npm run build
+        working-directory: ./functions
+
+      - name: Deploy to Production
+        uses: w9jds/firebase-action@master
+        with:
+          args: deploy --only functions --project production --force
+        env:
+          GCP_SA_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KNOWCAP_AI }}

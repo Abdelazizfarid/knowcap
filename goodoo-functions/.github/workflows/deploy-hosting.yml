@@ -1,0 +1,41 @@
+name: Deploy Firebase Hosting
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+
+jobs:
+  deploy_staging:
+    if: github.event.inputs.environment == 'staging'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Deploy to Staging
+        uses: w9jds/firebase-action@master
+        with:
+          args: deploy --only hosting:knowcap --project staging --force
+        env:
+          GCP_SA_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_GOODOAI_STAGING }}
+
+  deploy_production:
+    if: github.event.inputs.environment == 'production'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Deploy to Production
+        uses: w9jds/firebase-action@master
+        with:
+          args: deploy --only hosting:share-knowcap --project production --force
+        env:
+          GCP_SA_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_KNOWCAP_AI }}

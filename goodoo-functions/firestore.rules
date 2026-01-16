@@ -1,0 +1,409 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // --- Helper Functions ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // New: Re-enabled and refined isSuperAdmin function
+    function isSuperAdmin() {
+      // A superadmin user needs to exist and have their 'type' field set to 'superadmin'.
+      // This will involve a document read for each operation to verify, which is
+      // generally acceptable for an administrative override.
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/Users/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/Users/$(request.auth.uid)).data.type == 'superadmin';
+    }
+
+    function isProjectOwner(projectId) {
+      // Ensure the project document exists before trying to access its data
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/Projects/$(projectId)) &&
+             get(/databases/$(database)/documents/Projects/$(projectId)).data.ownedBy == request.auth.uid;
+    }
+
+    function isProjectMember(projectId) {
+      // Ensure the project document exists before trying to access its data
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/Projects/$(projectId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/Projects/$(projectId)).data.members;
+    }
+
+    function isOrganizationOwner(orgId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/Organizations/$(orgId)) &&
+             get(/databases/$(database)/documents/Organizations/$(orgId)).data.ownedBy == request.auth.uid;
+    }
+
+    function isOrganizationMember(orgId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/Organizations/$(orgId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/Organizations/$(orgId)).data.members;
+    }
+
+    function isOrganizationAdmin(orgId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/Organizations/$(orgId)/Members/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/Organizations/$(orgId)/Members/$(request.auth.uid)).data.role in ['owner', 'admin'];
+    }
+
+    function isProjectOrgOwnerOrAdmin(projectId) {
+      // Check if the user is an owner or admin of the organization that owns the project
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/Projects/$(projectId)) &&
+             exists(/databases/$(database)/documents/Organizations/$(get(/databases/$(database)/documents/Projects/$(projectId)).data.organizationId)/Members/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/Organizations/$(get(/databases/$(database)/documents/Projects/$(projectId)).data.organizationId)/Members/$(request.auth.uid)).data.role in ['owner', 'admin'];
+    }
+
+    // --- New Lifecycle Helpers ---
+    function isProjectEditable(projectId) {
+      // Checks if the project is active (not archived or deleted)
+      let projectData = get(/databases/$(database)/documents/Projects/$(projectId)).data;
+      return !('status' in projectData) || (projectData.status != 'archived' && projectData.status != 'deleted');
+    }
+
+    // --- Visibility Scope Helpers ---
+    function getProjectMemberRole(projectId, userId) {
+      return get(/databases/$(database)/documents/Projects/$(projectId)/Members/$(userId)).data.role;
+    }
+
+    function canViewArtifact(projectId, visibilityScope, creatorId) {
+      // Scope defines the lowest role that can see it.
+      // owner: Owner only
+      // admin: Owner + Admin
+      // member: Owner + Admin + Member
+      // chat_only: Owner + Admin + Member + Chat-only (Everyone)
+      
+      // For now, since we don't have a Members subcollection consistently,
+      // simplify to: project members can view artifacts with 'member' or 'chat_only' scope
+      // Owners can view everything via the parent rule.
+      // Creators can always view their own artifacts.
+      
+      return isProjectMember(projectId) && (
+        request.auth.uid == creatorId ||
+        visibilityScope == 'chat_only' ||
+        visibilityScope == 'member' ||
+        visibilityScope == null
+      );
+    }
+
+    function isOrganizationInternalMember(orgId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/Organizations/$(orgId)/Members/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/Organizations/$(orgId)/Members/$(request.auth.uid)).data.membershipType == 'internal';
+    }
+
+    // --- Global SuperAdmin Rule ---
+    // Critical: This rule grants ANY operation to superadmins and must be evaluated first.
+    // It overrides all other specific rules below if the user is a superadmin.
+    match /{document=**} {
+      allow read, write: if isSuperAdmin();
+    }
+
+    // --- Top-Level Collections ---
+
+    match /Users/{userId} {
+      // Allows any signed-in user to 'get' any user's document (for display names, etc.).
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      // Users can read their own document for listeners/fetches.
+      allow read: if isSignedIn() && request.auth.uid == userId;
+
+      // Prevent listing all users in the collection.
+      allow list: if false;
+
+      // A user can update their own profile with specific fields.
+      allow update: if isSignedIn() && request.auth.uid == userId &&
+                    request.resource.data.keys().hasAny([
+                      'displayName', 'settings', 'settings.botName', 'metadata',
+											'settings.autoJoinBot', 'settings.defaultProjectId',
+                      'firstName', 'lastName', 'updatedAt', 'isNewUser'
+                    ]);
+
+      // No client-side user creation or deletion.
+      allow create, delete: if false;
+
+      match /Billings/{billingId} {
+        // A user can read their own billing history.
+        allow read: if isSignedIn() && request.auth.uid == userId;
+        allow write: if false;
+      }
+
+      match /OAuthTokens/{provider} {
+        // A user can read their own OAuth tokens to check connection status.
+        allow read: if isSignedIn() && request.auth.uid == userId;
+        // OAuth token creation/updates are handled by backend functions.
+        allow write: if false;
+      }
+    }
+
+    match /Organizations/{orgId} {
+      // Organization members can read organization data
+      allow read: if isOrganizationMember(orgId);
+      // Only the organization owner can update the organization
+      allow update: if isOrganizationOwner(orgId) && request.resource.data.keys().hasAny(['name', 'description', 'members', 'metadata', 'verifiedDomains']);
+      // Only the organization owner can delete it
+      allow delete: if isOrganizationOwner(orgId);
+      // Organization creation is handled by backend functions
+      allow create: if false;
+
+      match /Members/{memberId} {
+        // Organization members can see the list of other members
+        allow read: if isOrganizationMember(orgId);
+        // Only owners and admins can change roles
+        allow update: if isOrganizationAdmin(orgId) && request.resource.data.keys().hasAny(['role', 'metadata']);
+        // Member creation and deletion are backend operations
+        allow create, delete: if false;
+      }
+
+      match /Billings/{billingId} {
+        // Organization members can read billing history
+        allow read: if isOrganizationMember(orgId);
+        allow write: if false;
+      }
+    }
+
+    match /OrganizationInvitations/{invitationId} {
+      // A user can read an invitation sent to their email or if they're an org owner/admin
+      allow read: if (isSignedIn() && request.auth.token.email == resource.data.email) ||
+                     isOrganizationAdmin(resource.data.organizationId) ||
+                     (resource.data.targetProjectId != null && (isProjectOwner(resource.data.targetProjectId) || isProjectMember(resource.data.targetProjectId)));
+      allow write: if false; // Handled by backend
+    }
+
+    match /Projects/{projectId} {
+      // Project owners, members, and organization owners/admins can read individual project documents.
+      // We do NOT restrict 'get' based on status because the UI might need to show "This project is deleted" or "archived".
+      allow get: if isProjectOwner(projectId) || isProjectMember(projectId) || isProjectOrgOwnerOrAdmin(projectId);
+
+      // List operations must be scoped.
+      // Users can list projects if they are a member OR if they are an admin of the parent organization.
+      // Exclude deleted projects from general list unless explicitly queried by owner/admin (handled via query constraints usually, but here we enforce it)
+      // Actually, for simplicity in rules, we allow listing if member, but the UI should filter.
+      // However, if we want to enforce security, we could check resource.data.status != 'deleted' but list rules are tricky with filters.
+      // Standard practice: Allow list, rely on query to filter.
+      allow list: if isSignedIn() && (
+        request.auth.uid in resource.data.members ||
+        isOrganizationAdmin(resource.data.organizationId)
+      );
+
+      // Only the project owner can update the project name or delete it.
+      // Soft delete is handled via backend function, but we keep this for now or restrict it.
+      // To enforce using the Cloud Function for deletion, we should DISABLE delete here.
+      // Update: Ensure they can't un-archive via client side.
+      allow update: if isProjectOwner(projectId) && 
+                    request.resource.data.keys().hasAny(['name', 'description', 'members', 'metadata']) &&
+                    isProjectEditable(projectId); // Prevent updates if archived/deleted
+      
+      allow delete: if false; // Deletion must go through soft-delete Cloud Function.
+
+      // Project creation is handled by backend functions.
+      allow create: if false;
+
+      match /Members/{memberId} {
+        // Project members can see the list of other members.
+        allow read: if isProjectMember(projectId);
+        // Only owners can change roles (write).
+        allow update: if isProjectOwner(projectId) &&
+                      request.resource.data.keys().hasAny(['role', 'metadata']) &&
+                      isProjectEditable(projectId);
+        allow create, delete: if false; // Assuming these are backend operations.
+      }
+
+      match /Sources/{sourceId} {
+        // Complex read rule based on user role and source privacy.
+        allow read: if isProjectOwner(projectId) ||
+                     (isProjectMember(projectId) && (resource.data.privacy == 'public' || resource.data.metadata.createdBy == request.auth.uid));
+
+        // Client-side allows updating `title`, `description`, `privacy`, `tags`.
+        allow update: if isProjectEditable(projectId) && (
+          isProjectOwner(projectId) ||
+          (
+            isProjectMember(projectId) && 
+            request.resource.data.keys().hasAny(['title', 'description', 'privacy', 'tags'])
+          )
+        );
+
+        // Delete Logic:
+        // - Owner: Can delete any file.
+        // - Internal Member/Admin: Can delete any file.
+        // - External Member: Can ONLY delete their own files.
+        allow delete: if isProjectEditable(projectId) && (
+          isProjectOwner(projectId) ||
+          (
+            isProjectMember(projectId) && (
+              resource.data.metadata.createdBy == request.auth.uid || // Creator can always delete
+              isOrganizationInternalMember(get(/databases/$(database)/documents/Projects/$(projectId)).data.organizationId) || // Internal members can delete
+              isOrganizationAdmin(get(/databases/$(database)/documents/Projects/$(projectId)).data.organizationId) // Org Admins can delete
+            )
+          )
+        );
+
+        // Create is generally handled by backend functions, but if client-side creation is needed:
+        allow create: if false;
+        
+        match /Transcriptions/{transcriptionId} {
+        	allow read: if isProjectOwner(projectId) ||
+                     (
+                       isProjectMember(projectId) && 
+                         (
+                           get(/databases/$(database)/documents/Projects/$(projectId)/Sources/$(sourceId)).data.privacy == 'public' || 
+                           get(/databases/$(database)/documents/Projects/$(projectId)/Sources/$(sourceId)).data.metadata.createdBy == request.auth.uid
+                         )
+                      );
+        }
+      }
+
+      match /Tags/{tagId} {
+        // Any project member can read tags.
+        allow read: if isProjectMember(projectId);
+        // Any project member can create a tag. The `setDoc` operation for new tags modifies `name` and `createdAt`.
+        allow create: if isProjectMember(projectId) && 
+                      request.resource.data.keys().hasAny(['name', 'createdAt', 'createdBy']) &&
+                      isProjectEditable(projectId);
+        allow update, delete: if isProjectOwner(projectId) && isProjectEditable(projectId);
+      }
+
+      match /Chats/{chatId} {
+        // Project members can read and create chats.
+        // `createNewChat` modifies `title`, `projectId`, `privacy`, `metadata`, `lastMessage`.
+        allow read: if isProjectMember(projectId);
+        allow create: if isProjectMember(projectId) &&
+                      request.resource.data.keys().hasAny(['title', 'projectId', 'privacy', 'metadata', 'lastMessage']) &&
+                      isProjectEditable(projectId);
+        allow write: if false; // Updates/deletes handled by backend.
+
+        match /Messages/{messageId} {
+          // Project members can read messages and create their own.
+          // `createMessageInFirebase` modifies `sender`, `senderId`, `state`, `context`, `parts`, `metadata`.
+          allow read: if isProjectMember(projectId);
+          allow create: if isProjectMember(projectId) && request.resource.data.senderId == request.auth.uid &&
+                        request.resource.data.keys().hasAny(['sender', 'senderId', 'state', 'context', 'parts', 'metadata']) &&
+                        isProjectEditable(projectId);
+          allow write: if false;
+        }
+      }
+
+            match /Artifacts/{artifactId} {
+              // Project members can read all artifacts
+              // Simplified rule - visibility scope checking was causing issues
+              allow read: if isProjectOwner(projectId) || isProjectMember(projectId);
+              // Client-side `updateArtifact` changes 'name' and 'visibility_scope'.
+              allow update: if (
+                              getProjectMemberRole(projectId, request.auth.uid) in ['owner', 'admin'] ||
+                              resource.data.metadata.createdBy == request.auth.uid
+                            ) &&
+                            request.resource.data.keys().hasAny(['name', 'visibility_scope']) &&
+                            isProjectEditable(projectId);
+              allow delete: if (isProjectOwner(projectId) || (isProjectMember(projectId) && get(/databases/$(database)/documents/Projects/$(projectId)/Artifacts/$(artifactId)).data.metadata.createdBy == request.auth.uid)) &&
+                            isProjectEditable(projectId);
+              allow create: if false; // Handled by backend.
+              
+              match /Versions/{versionId} {
+                // Project members can read all artifact versions
+                allow read: if isProjectOwner(projectId) || isProjectMember(projectId);
+                // Client-side `updateArtifact` changes 'name' and 'visibility_scope'.
+                allow update: if (
+                                getProjectMemberRole(projectId, request.auth.uid) in ['owner', 'admin'] ||
+                                resource.data.metadata.createdBy == request.auth.uid
+                              ) &&
+                              request.resource.data.keys().hasAny(['name', 'visibility_scope']) &&
+                              isProjectEditable(projectId);
+                allow delete: if (isProjectOwner(projectId) || (isProjectMember(projectId) && get(/databases/$(database)/documents/Projects/$(projectId)/Artifacts/$(artifactId)/Versions/$(versionId)).data.metadata.createdBy == request.auth.uid)) &&
+                              isProjectEditable(projectId);
+                allow create: if false; // Handled by backend.        	
+              }
+            }
+      match /Keys/{keyId} {
+        // Project members can read keys.
+        allow read: if isProjectMember(projectId);
+        // Only owners can create/delete keys.
+        // `generateNewKey` creates a key with `key`, `projectId`, `artifactId`, `type`, `analytics`, `metadata`.
+        allow create: if isProjectOwner(projectId) &&
+                      request.resource.data.keys().hasAny(['key', 'projectId', 'artifactId', 'type', 'analytics', 'metadata']) &&
+                      isProjectEditable(projectId);
+        allow delete: if isProjectOwner(projectId) && isProjectEditable(projectId);
+        allow update: if false; // No client-side update for keys.
+      }
+
+      match /ArtifactQueue/{queueId} {
+        // Project members can see the queue.
+        allow read: if isProjectMember(projectId);
+        allow write: if false; // Handled by backend.
+      }
+    }
+
+    match /Sessions/{sessionId} {
+      // A user can read their own active session.
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow write: if false; // Assuming only backend writes to sessions directly.
+
+      // Subcollections of Sessions. Client-side queries for these aren't explicitly listed,
+      // but logically, if a user can read their session, they can read its chunks/speakers.
+      match /Chunks/{chunkId} {
+        allow read: if isSignedIn() && get(/databases/$(database)/documents/Sessions/$(sessionId)).data.userId == request.auth.uid;
+        allow write: if false; // Backend manages.
+      }
+      match /Speakers/{speakerId} {
+        allow read: if isSignedIn() && get(/databases/$(database)/documents/Sessions/$(sessionId)).data.userId == request.auth.uid;
+        allow write: if false; // Backend manages.
+      }
+    }
+
+    match /Invitations/{invitationId} {
+      // A user can read an invitation sent to their email.
+      // A project owner can read invitations for their project.
+      allow read: if (isSignedIn() && request.auth.token.email == resource.data.email) || isProjectOwner(resource.data.projectId);
+      allow write: if false; // Handled by backend.
+    }
+
+    match /ArtifactPrompts/{promptId} {
+      // Any signed-in user can read active artifact prompts.
+      allow read: if isSignedIn() && resource.data.status == true;
+      allow write: if false;
+    }
+
+    match /Plans/{planId} {
+      // Any signed-in user can read subscription plans.
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /ScheduledMeetings/{meetingId} {
+      // Users can only read and list their own meetings
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      
+      // Users can update their own scheduled meetings (e.g. toggle autoJoin, change target project)
+      allow update: if isSignedIn() && 
+                    resource.data.userId == request.auth.uid && 
+                    request.resource.data.userId == request.auth.uid && 
+                    request.resource.data.keys().hasAny(['autoJoin', 'projectId', 'status', 'meetingPlatform', 'metadata']);
+      
+      // Creation and deletion are backend-only
+      allow create, delete: if false;
+    }
+
+    match /Issues/{issueId} {
+      // Any signed-in user can create an issue.
+      // `createReport` creates an issue with `title`, `description`, `type`, `status`, `reporter`, `createdAt`.
+      allow create: if isSignedIn() &&
+                    request.resource.data.keys().hasAny(['title', 'description', 'type', 'status', 'reporter', 'createdAt']);
+      allow read, update, delete: if false;
+    }
+
+    // --- Backend-managed or restricted collections ---
+    // Deny access to all other collections by default as no client-side queries are listed for them.
+    // If future client-side queries emerge, specific rules will need to be added here.
+    match /Recordings/{doc=**} { allow read, write: if false; }
+    match /Models/{doc=**} { allow read, write: if false; }
+    match /Templates/{doc=**} { allow read, write: if false; }
+    match /Prompts/{doc=**} { allow read, write: if false; }
+    match /FormSubmissions/{doc=**} { allow read, write: if false; }
+    match /PDFImages/{doc=**} { allow read, write: if false; }
+    match /Usage/{doc=**} { allow read, write: if false; }
+    match /version/{doc=**} { allow read, write: if false; }
+  }
+}
+

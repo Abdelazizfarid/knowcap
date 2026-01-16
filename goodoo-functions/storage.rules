@@ -1,0 +1,170 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // --- Helper Functions (adapted for Storage Rules context) ---
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function removeExtension(item) {
+      return item.split('.')[0]
+    }
+
+    // SuperAdmin check requires reading user type from Firestore
+    function isSuperAdmin() {
+    	let userData = firestore.get(/databases/(default)/documents/Users/$(request.auth.uid)).data;
+      return isSignedIn() && 
+      			'type' in userData &&
+             userData.type == 'superadmin';
+    }
+
+    // Checks if the user is an owner or admin of the organization that owns the project
+    function isProjectOrgOwnerOrAdmin(projectId) {
+      return isSignedIn() &&
+             firestore.exists(/databases/(default)/documents/Projects/$(projectId)) &&
+             firestore.exists(/databases/(default)/documents/Organizations/$(firestore.get(/databases/(default)/documents/Projects/$(projectId)).data.organizationId)/Members/$(request.auth.uid)) &&
+             firestore.get(/databases/(default)/documents/Organizations/$(firestore.get(/databases/(default)/documents/Projects/$(projectId)).data.organizationId)/Members/$(request.auth.uid)).data.role in ['owner', 'admin'];
+    }
+
+    // Checks if the user is an owner of the given project in Firestore
+    function isProjectOwner(projectId) {
+      return isSignedIn() &&
+             firestore.exists(/databases/(default)/documents/Projects/$(projectId)) &&
+             firestore.get(/databases/(default)/documents/Projects/$(projectId)).data.ownedBy == request.auth.uid;
+    }
+
+    // Checks if the user is a member of the given project in Firestore
+    function isProjectMember(projectId) {
+      return isSignedIn() &&
+             firestore.exists(/databases/(default)/documents/Projects/$(projectId)) &&
+             request.auth.uid in firestore.get(/databases/(default)/documents/Projects/$(projectId)).data.members;
+    }
+
+    // Defines the list of allowed content types for source uploads
+    function isAllowedSourceType(contentType) {
+      return contentType in [
+        'application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/svg+xml',
+        'audio/wav', 'audio/mp3', 'audio/mpeg', 'audio/aac', 'audio/x-aac', 'audio/flac', 'audio/ogg', 'audio/m4a', 'audio/mpga', 'audio/mp4',
+        'audio/opus', 'audio/pcm', 'audio/webm', 'video/mp4', 'video/mpeg', 'video/quicktime', 'video/x-msvideo', 'video/x-flv', 'video/x-ms-wmv', 'video/webm', 'video/3gpp', 'video/mpegps',
+        'text/plain', 'text/markdown', 'text/csv', 'text/html', 'text/css', 'text/javascript', 'text/xml', 'text/x-python', 'text/x-java-source', 'text/x-c', 'text/x-csharp', 'text/x-c++src', 'text/x-ruby', 'text/x-php', 'text/x-go', 'text/x-swift',
+        'text/x-kotlin', 'text/rust', 'text/typescript', 'text/tsx',
+        'application/json', 'application/x-sh', 'application/x-httpd-php', 'application/xml', 'application/sql', 'application/x-yaml', 'text/yaml',
+        'application/toml'
+      ];
+    }
+
+    // Path: `projects/{projectId}/{recordingId}/final.webm`
+    // Client-side: Read (Download URL for Concatenated Video)
+    match /projects/{projectId}/{recordingId}/{fileName} {
+      allow read: if
+        isSignedIn() &&
+        (
+          isProjectOwner(projectId) ||
+          isProjectOrgOwnerOrAdmin(projectId) ||
+          (
+            isProjectMember(projectId) &&
+            (fileName == 'meeting.mp4' || fileName == 'final.webm') &&
+            (
+              firestore.get(/databases/(default)/documents/Projects/$(projectId)/Sources/$(recordingId)).data.privacy == 'public' ||
+              firestore.get(/databases/(default)/documents/Projects/$(projectId)/Sources/$(recordingId)).data.metadata.createdBy == request.auth.uid
+            )
+          )
+        );
+    }
+    // --- Client-Side Access Rules ---
+
+    // Path: `projects/{projectId}/sources/{fileId}/{fileName}`
+    // Client-side: Write (Upload)
+    match /projects/{projectId}/sources/{sourceId}/{fileName} {
+      allow write: if
+        isSignedIn() &&
+        (
+          isProjectOwner(projectId) ||
+          isProjectOrgOwnerOrAdmin(projectId) ||
+          (
+            isProjectMember(projectId) &&
+            // Check member role to ensure not 'chat-only' (assuming role is in Projects/{projectId}/Members/{userId})
+            (firestore.exists(/databases/(default)/documents/Projects/$(projectId)/Members/$(request.auth.uid)) ?
+             firestore.get(/databases/(default)/documents/Projects/$(projectId)/Members/$(request.auth.uid)).data.role != 'chat-only' :
+             false)
+          )
+        ) &&
+        request.resource.size < 1024 * 1024 * 1024 && // Less than 1 GiB
+        isAllowedSourceType(request.resource.contentType);
+
+      allow read: if
+        isSignedIn() &&
+        (
+          isProjectOwner(projectId) ||
+          isProjectOrgOwnerOrAdmin(projectId) ||
+          (
+            isProjectMember(projectId) &&
+            (
+              firestore.get(/databases/(default)/documents/Projects/$(projectId)/Sources/$(sourceId)).data.privacy == 'public' ||
+              firestore.get(/databases/(default)/documents/Projects/$(projectId)/Sources/$(sourceId)).data.metadata.createdBy == request.auth.uid
+            )
+          )
+        );
+    }
+
+    
+    // Path: `projects/{projectId}/artifacts/{artifactId}.pdf`
+    // Client-side: Read (Download URL for Artifact PDF)
+    match /projects/{projectId}/artifacts/{artifactId} {
+      allow read: if
+        isSignedIn() &&
+        (
+          isProjectMember(projectId) ||
+          isProjectOrgOwnerOrAdmin(projectId)
+        );
+    }
+
+    // --- Server-Side Only Access (Deny Client Access by Default) ---
+    // These paths are managed by Firebase Cloud Functions or other trusted backend services
+    // which use service accounts and bypass these security rules.
+    // Therefore, client-side access is explicitly denied to enforce zero-trust.
+
+    // Path: `sessions/{sessionId}/chunks/{mp4Filename}`
+    // Server-side: Write (RTMP server)
+    // match /sessions/{sessionId}/chunks/{mp4Filename} {
+    //  allow write: if false;
+    // }
+
+    // Path: `sessions/{sessionId}/chunks/{fileName}`
+    // Server-side: Read (goodoo-concatenator)
+    // match /sessions/{sessionId}/chunks/{fileName} {
+      // isSuperAdmin() is already handled by the global rule above.
+      // This path is for server-side read, so client read is forbidden.
+    //  allow read: if false;
+    // }
+
+    // Path: `projects/{projectId}/{recordingId}/final.webm`
+    // Server-side: Write (goodoo-concatenator)
+    // match /projects/{projectId}/{recordingId}/final.webm {
+    //  allow write: if false;
+    // }
+
+    // Path: `projects/{projectId}/artifacts/{artifactId}.pdf`
+    // Server-side: Write (onArtifactCreated Cloud Function)
+    // match /projects/{projectId}/artifacts/{artifactId} {
+    //  allow write: if false;
+    // }
+    
+    match /public/{fileId} {
+    	allow read: if true;
+    }
+    
+    // --- Global SuperAdmin Override (Zero-Trust Exception) ---
+    // Superadmins can do anything. This rule applies to all paths.
+//    match /{allPaths=**} {
+  //    allow read, write: if isSuperAdmin();
+    //}
+
+    // --- Default Zero-Trust Rule ---
+    // Any other path not explicitly matched above will be denied access.
+    // This is implicitly covered by the global SuperAdmin rule and then the lack of specific `allow`
+    // rules for other paths after the SuperAdmin rule.
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "projects": {
+    "default": "knowcap-ai",
+    "staging": "goodoai-staging",
+    "production": "knowcap-ai"
+  },
+  "targets": {
+    "goodoai-staging": {
+      "hosting": {
+        "knowcap": [
+          "knowcap"
+        ]
+      }
+    },
+    "knowcap-ai": {
+      "hosting": {
+        "share-knowcap": [
+          "share-knowcap"
+        ]
+      }
+    }
+  },
+  "etags": {}
+}

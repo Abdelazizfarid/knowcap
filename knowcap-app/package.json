@@ -1,0 +1,55 @@
+{
+  "name": "knowcap",
+  "version": "0.0.1",
+  "description": "Knowcap",
+  "productName": "Knowcap",
+  "author": "heshamt96 <heshamtarek@outlook.com>",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "lint": "eslint -c ./eslint.config.js \"./src*/**/*.{js,cjs,mjs,vue}\"",
+    "format": "prettier --write \"**/*.{js,vue,scss,html,md,json}\" --ignore-path .gitignore",
+    "test": "echo \"No test specified\" && exit 0",
+    "dev": "quasar dev",
+    "build": "quasar build",
+    "postinstall": "quasar prepare"
+  },
+  "dependencies": {
+    "@quasar/extras": "^1.16.4",
+    "@vueuse/core": "^13.9.0",
+    "@vueuse/router": "^14.0.0-alpha.0",
+    "capacitor-plugin-safe-area": "^4.0.0",
+    "firebase": "^12.1.0",
+    "highlight.js": "^11.11.1",
+    "jszip": "^3.10.1",
+    "mammoth": "^1.10.0",
+    "marked": "15.0.11",
+    "marked-extended-tables": "^2.0.1",
+    "pinia": "^3.0.1",
+    "quasar": "^2.16.0",
+    "splitpanes": "^4.0.4",
+    "vue": "^3.4.18",
+    "vue-pdf-embed": "^2.1.3",
+    "vue-router": "^4.0.0"
+  },
+  "devDependencies": {
+    "@electron/packager": "^18.4.2",
+    "@eslint/js": "^9.14.0",
+    "@quasar/app-vite": "^2.1.0",
+    "@vue/eslint-config-prettier": "^10.1.0",
+    "autoprefixer": "^10.4.2",
+    "electron": "^38.2.0",
+    "eslint": "^9.14.0",
+    "eslint-plugin-vue": "^9.30.0",
+    "globals": "^15.12.0",
+    "postcss": "^8.4.14",
+    "prettier": "^3.3.3",
+    "tailwindcss": "^3.4.17",
+    "vite-plugin-checker": "^0.9.0"
+  },
+  "engines": {
+    "node": "^28 || ^26 || ^24 || ^22 || ^20 || ^18",
+    "npm": ">= 6.13.4",
+    "yarn": ">= 1.21.1"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "name": "knowcap",
+  "version": "0.0.1",
+  "description": "Knowcap",
+  "author": "heshamt96 <heshamtarek@outlook.com>",
+  "private": true,
+  "dependencies": {
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/cli": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/ios": "^7.4.3",
+    "capacitor-plugin-safe-area": "^4.0.0"
+  }
+}

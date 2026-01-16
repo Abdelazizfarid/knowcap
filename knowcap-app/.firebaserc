@@ -1,0 +1,22 @@
+{
+    "projects": {
+      "production": "knowcap-ai",
+      "staging": "goodoai-staging"
+    },
+    "targets": {
+      "knowcap-ai": {
+        "hosting": {
+          "knowcap-ai": [
+            "knowcap-ai"
+          ]
+        }
+      },
+      "goodoai-staging": {
+        "hosting": {
+          "goodoai-staging": [
+            "goodoai-staging"
+          ]
+        }
+      }
+    }
+  }
